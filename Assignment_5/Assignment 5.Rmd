@@ -1,0 +1,115 @@
+---
+title: "Assignment 5"
+author: "Ana Sarmiento"
+date: "2026-11-28"
+output: html_document
+---
+**Step 1: load and clean the data**
+```{r}
+# Load Cereals.csv into the cereals dataframe and review the structure of the data
+cereals <- read.csv("Cereals.csv")
+head(cereals)
+str(cereals)
+nrow(cereals)
+```
+```{r}
+# Apply na.omit() to eliminate all missing values and use a new dataframe called cereals_clean.
+cereals_clean <- na.omit(cereals)
+head(cereals_clean)
+str(cereals_clean)
+nrow(cereals_clean) # Use nrow() to review what was eliminated
+```
+```{r}
+rownames(cereals_clean) <-  cereals_clean$name
+# Keep only numerical variables
+cereal_num  <- cereals_clean[, 4:16]
+# Normalize using scale() to make sure no variable dominates over the other
+cereal_norm <- scale(cereal_num)
+head(cereal_norm)
+round(colMeans(cereal_norm), 2)
+```
+**Step 2: applying hierarchical clustering**
+```{r}
+library(cluster)
+hc_single   <- agnes(cereal_norm, method = "single",   metric = "euclidean")
+hc_complete <- agnes(cereal_norm, method = "complete",   metric = "euclidean")
+hc_average  <- agnes(cereal_norm, method = "average",   metric = "euclidean")
+hc_ward     <- agnes(cereal_norm, method = "ward",   metric = "euclidean")
+
+print(hc_single$ac)
+print(hc_complete$ac)
+print(hc_average$ac)
+print(hc_ward$ac)
+```
+The best method is Ward because it gives the best score when compared to the other methods.
+
+**Step 3: choosing the number of clusters**
+```{r}
+# Create a dendogram to visually identify where a natural separation occurs
+pltree(hc_ward, cex = 0.6, hang = -1, main = "Dendrogram of agnes (Ward)")
+# Drawing boxes around the lines makes it easier to identify what a certain number for k would look like
+rect.hclust(as.hclust(hc_ward), k = 4, border = 1:4)
+```
+```{r}
+# Repeating the process with k=5 double check
+pltree(hc_ward, cex = 0.6, hang = -1, main = "Dendrogram of agnes (Ward)")
+rect.hclust(as.hclust(hc_ward), k = 5, border = 1:5)
+```
+
+With 4 clusters the cut sits just above the merge of those last two groups (plain flakes/Chex group and the shredded/puffed wheat group), so they only barely count as separate. With 5, the line sits in a longer empty stretch, so the split looks more natural. Therefore, I would use 5 clusters.
+
+**Step 4: evaluating the clusters**
+```{r}
+# Use cutree() to get exact numbers on what the dendogram previously showed to later test its stability
+clusters_full <- cutree(as.hclust(hc_ward), k = 5)
+table(clusters_full)
+```
+```{r}
+# Partition the data into cereal A (training) and cereal B (testing)
+library(caret)
+set.seed(123)
+Index_A <- createDataPartition(cereal_norm[, "calories"], p = 0.6, list = FALSE)
+cereal_A <- cereal_norm[Index_A, ]
+cereal_B <- cereal_norm[-Index_A, ]
+nrow(cereal_A); nrow(cereal_B) # Identify how many rows belong to the training group and testing group
+table(clusters_full[rownames(cereal_A)]) # How many rows are inside cereal A clusters
+```
+```{r}
+# Repeat the same process as before but now on cereal A only
+hc_ward_A <- agnes(cereal_A, method = "ward",   metric = "euclidean")
+print(hc_ward_A$ac)
+clusters_A <- cutree(as.hclust(hc_ward_A), k = 5)
+table(clusters_A)
+```
+```{r}
+# Calculate the average of each variable for each cluster in partition A, so these can be used as centroids for assigning the cereals in partition B.
+centroids_A <- aggregate(cereal_A, by = list(cluster = clusters_A), FUN = mean)
+centroids_A
+```
+```{r}
+# Clean up previous table to exclude the cluster numbers and only keep the averages
+centroids_mat <- as.matrix(centroids_A[, -1])
+dim(centroids_mat)
+```
+
+```{r}
+# For each cereal in partition B, calculate the distance to each of the 5 cluster centroids from partition A, and assign it to the cluster with the closest one
+clusters_B <- numeric(nrow(cereal_B))
+
+for (i in 1:nrow(cereal_B)) {                      
+  dists <- apply(centroids_mat, 1, function(cen) sqrt(sum((cereal_B[i, ] - cen)^2)))
+  clusters_B[i] <- which.min(dists)}
+names(clusters_B) <- rownames(cereal_B)
+table(clusters_B)
+```
+
+```{r}
+# Compare the cluster each cereal in B was assigned using partition A's centroids with its cluster from the full-data clustering, to check whether the clusters are stable
+table(clusters_B, clusters_full[names(clusters_B)])
+```
+
+The table shows each group from A's centroids against the columns, which represent a full-data cluster. Each number represents the count of cereals. Rows 1, 2, 4 and 5 show a clean match; but row 3 shows mixed results with 4 cereals in cluster 4 and 3 in cluster 5. This relates to the last two groups (plain flakes/Chex group and the shredded/puffed wheat group) I had when using dendrograms to determine k (whether 4 or 5). What this established about stability of the clusters is that they remain mostly stable, because there's a match with the testing group in 4 of the 5 rows.
+
+**Step 5: healthy cereals scenario**
+
+I would not normalize the data. If we normalize, each cereal is compared to the average of the cereals in this group, but in this context cereals should be compared against absolute amounts, most likely established by policy and food regulations. Because this decision impacts kids' lives, I would work with a nutritionist or a professional with deep knowledge of the health regulations allowed in public schools to determine which variables are relevant to define "healthy" for a school, and I would cluster on those. For example, I would eliminate variables such as shelf and weight because they don't give significant information about the nutritional value of the cereal.
